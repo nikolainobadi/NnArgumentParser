@@ -69,8 +69,13 @@ changelog, so a release cut without the rename silently ships an empty entry.
   options can be passed in. The provided `handleResults(_:)` writes `message(for:)` through
   `NnOutput.write`, and writes nothing when the message is `nil`. A formatter that takes nothing
   conforms to `NnStatelessResultsFormatter`; its command writes only `typealias ResultsFormatter`
-  and the property is provided. Commands that write more than once, or do anything besides writing,
-  conform to `NnCustomResultsWorkflowCommand` and write their own `handleResults(_:)`.
+  and the property is provided. A formatter that also conforms to `NnExitCodeResultsFormatter`
+  chooses the exit code: the provided `handleResults(_:)` writes the message, then throws
+  `exitCode(for:)` when it isn't `.success`. ArgumentParser prints no `Error:` line for a thrown
+  `ExitCode`, so observers see `.failed(message: "", exitCode:)`. The refining protocol is opt-in so
+  existing formatters never gain an exit code they weren't reviewed for. Commands that write more
+  than once, or do anything besides writing, conform to `NnCustomResultsWorkflowCommand` and write
+  their own `handleResults(_:)`.
 - Task-local command scopes back `NnRootCommand.contextFactory` and `InteractionMode.current`.
   The root's `main()` installs the production scope; `testRun` installs one per run. State survives
   `await` and is inherited by child tasks, but not `Task.detached`. Reading the factory or registering
@@ -89,11 +94,15 @@ changelog, so a release cut without the rename silently ships an empty entry.
   with the same three required arguments. It returns `NnTestRunResult` with captured `output`
   and `interruptCleanups` in reverse registration order. It installs no signal handlers and runs
   no cleanups; call the returned closures explicitly, then assert on the test doubles.
+- `testRunCapturingOutcome(contextFactory:args:interactionMode:)` takes the same three required
+  arguments, does not throw, and returns `NnTestRunOutcome` with `output`, captured even when the run
+  or parsing fails, and `outcome: NnRunOutcome`, notifying observers as `testRun` does. It exists
+  because `testRun` drops output on failure, so a report plus a non-zero exit code is otherwise untestable.
 - `NnCompletion.register(observer:)` registers a completion observer in the command scope. Observers
   run once, in registration order, after the command returns or throws and before `main()` reports a
   failure; interrupted runs notify nobody. `NnRunOutcome.failed` carries `message(for:)` (no `Error: `
-  prefix) and the exit code; clean exits are `.succeeded`. `testRun` and `testRunCapturingCleanups`
-  notify observers too, for parse failures as well as run failures, before returning or rethrowing.
+  prefix) and the exit code; clean exits are `.succeeded`. `testRun`, `testRunCapturingCleanups`, and
+  `testRunCapturingOutcome` notify observers too, for parse failures as well as run failures, before returning or rethrowing.
 - `NnArgumentParserTesting` adds `knownValue` and `unknownInfo` accessors to `NnRequirement`.
   Each returns the matching case's payload, or `nil` for the other case. For requirement assertions,
   unwrap the expected payload with `#require`, then assert on its value or fields.

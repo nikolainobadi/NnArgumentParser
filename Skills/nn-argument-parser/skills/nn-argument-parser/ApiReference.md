@@ -369,6 +369,7 @@ Register an observer inside the command scope to learn how the run ended — to 
 - **Synchronous, non-throwing**, like interrupt cleanups.
 - **Outcome:** `.failed` carries the root's `message(for:)` and `exitCode(for:)` raw value. The message is the error's own text, without the `Error: ` prefix or usage the printed report adds — `boom`, not `Error: boom`.
 - **Clean exits succeed:** an error whose exit code is `ExitCode.success`, such as `CleanExit` or `ExitCode.success`, is reported as `.succeeded`.
+- **A thrown non-success `ExitCode` has an empty message:** `.failed(message: "", exitCode: code)`, and `main()` prints no `Error:` line for it. This is how an `NnExitCodeResultsFormatter` sets the exit code.
 - **Interrupted runs notify nobody.** Use `NnInterrupt.register(cleanup:)` for interrupt teardown.
 - **Parse failures** go through the same path, but observers usually don't exist yet: `--help`, `--version` and bad arguments notify nobody. An observer registered in a `validate()` is told about a validation failure.
 - **Write failure hints to stderr.** A line written to stderr comes just before the `Error:` line. `NnOutput.write` goes to stdout, which is fully buffered when piped and flushed at exit, so it has no ordering guarantee relative to the error.

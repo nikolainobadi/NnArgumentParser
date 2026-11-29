@@ -96,6 +96,23 @@ struct NnRootCommandMainTests {
 
         #expect(errorOutput(of: result).hasPrefix("outcome: failed(message: \"boom\", exitCode: 1)\nError: boom"))
     }
+
+    @Test
+    func `An exit-code formatter's failing code keeps the report and exits with that code silently`() async {
+        let result = await #expect(processExitsWith: .exitCode(1), observing: [\.standardOutputContent, \.standardErrorContent]) {
+            await ExitCodeWorkflowRoot.main(arguments: ["--issues"])
+        }
+
+        #expect(String(decoding: result?.standardOutputContent ?? [], as: UTF8.self) == "2 issues\n")
+        #expect(errorOutput(of: result) == "outcome: failed(message: \"\", exitCode: 1)\n")
+    }
+
+    @Test
+    func `An exit-code formatter's success code returns normally`() async {
+        await #expect(processExitsWith: .success) {
+            await ExitCodeWorkflowRoot.main(arguments: [])
+        }
+    }
     #endif
 }
 
@@ -151,5 +168,63 @@ private struct InterruptibleRoot: NnRootCommand {
         if outcome.hasSuffix("fail") {
             throw MainTestError.boom
         }
+    }
+}
+
+private struct ExitCodeWorkflowRoot: NnRootCommand, NnWorkflowCommand {
+    typealias ResultsFormatter = IssueCountFormatter
+
+    static var defaultFactory: Void { () }
+
+    @Flag var issues = false
+
+    func makeWorkflow() throws -> IssueCountWorkflow {
+        NnCompletion.register(observer: { fputs("outcome: \($0)\n", stderr) })
+
+        return .init(
+            inspector: .init(count: issues ? 2 : 0),
+            inspectionInterpreter: .init(),
+            collector: .init(),
+            collectionInterpreter: .init(),
+            performer: .init()
+        )
+    }
+}
+
+private struct IssueCountFormatter: NnStatelessResultsFormatter, NnExitCodeResultsFormatter {
+    func message(for results: Int) -> String? {
+        return "\(results) issues"
+    }
+
+    func exitCode(for results: Int) -> ExitCode {
+        return results > 0 ? .failure : .success
+    }
+}
+
+private struct IssueCountWorkflow: NnWorkflow {
+    let inspector: IssueCountInspector
+    let inspectionInterpreter: IssueCountInterpreter
+    let collector: NnPassthroughCollector
+    let collectionInterpreter: NnPassthroughCollectionInterpreter<Int>
+    let performer: IssueCountPerformer
+}
+
+private struct IssueCountInspector: NnInspector {
+    let count: Int
+
+    func inspect() -> Int {
+        return count
+    }
+}
+
+private struct IssueCountInterpreter: NnInspectionInterpreter {
+    func interpret(facts: Int) throws -> NnInspection<Int, Void> {
+        return .init(findings: facts, requirements: ())
+    }
+}
+
+private struct IssueCountPerformer: NnPerformer {
+    func perform(brief: Int) -> Int {
+        return brief
     }
 }

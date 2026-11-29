@@ -364,6 +364,10 @@ public protocol NnStatelessResultsFormatter: NnResultsFormatter {
     init()
 }
 
+public protocol NnExitCodeResultsFormatter: NnResultsFormatter {
+    func exitCode(for results: Results) -> ExitCode
+}
+
 public protocol NnWorkflowCommand: NnCustomResultsWorkflowCommand {
     associatedtype ResultsFormatter: NnResultsFormatter
     where ResultsFormatter.Results == Workflow.PerformerType.Results
@@ -372,6 +376,10 @@ public protocol NnWorkflowCommand: NnCustomResultsWorkflowCommand {
 }
 
 public extension NnWorkflowCommand {
+    func handleResults(_ results: Workflow.PerformerType.Results) throws
+}
+
+public extension NnWorkflowCommand where ResultsFormatter: NnExitCodeResultsFormatter {
     func handleResults(_ results: Workflow.PerformerType.Results) throws
 }
 
@@ -399,6 +407,32 @@ A struct with no stored properties already has `init()`, so a stateless formatte
 When you write `resultsFormatter` yourself, declare it as a computed property. A stored one makes the command fail to compile with an error that it doesn't conform to `Decodable`, because ArgumentParser decodes every stored property of a command.
 
 A command that needs more than one write, or anything besides writing, conforms to `NnCustomResultsWorkflowCommand` instead.
+
+### Choosing the exit code
+
+Requires NnArgumentParser 3.1.0 or later.
+
+A formatter that also conforms to `NnExitCodeResultsFormatter` chooses the command's exit code from the results, such as exiting 1 when a lint found issues, so the command can gate CI or a pre-commit hook. Write a custom `handleResults(_:)` only when the command needs more than this.
+
+- The provided `handleResults(_:)` writes the message exactly as it does for any formatter, then throws `exitCode(for:)` when it isn't `ExitCode.success`.
+- ArgumentParser reports a thrown `ExitCode` with no `Error:` line, so the report is the only output and the process exits with the chosen code.
+- Completion observers are told `.failed(message: "", exitCode: code)`, or `.succeeded` for `ExitCode.success`.
+- The protocols combine. A formatter can conform to both `NnStatelessResultsFormatter` and `NnExitCodeResultsFormatter`.
+- Formatters that don't conform keep their behavior. The provided `handleResults(_:)` never throws for them.
+
+```swift
+struct LintResultsFormatter: NnStatelessResultsFormatter, NnExitCodeResultsFormatter {
+    func message(for results: LintResults) -> String? {
+        return results.report
+    }
+
+    func exitCode(for results: LintResults) -> ExitCode {
+        return results.issues.isEmpty ? .success : .failure
+    }
+}
+```
+
+To assert on both the report and the exit code in a test, use `testRunCapturingOutcome`; see `TestingReference.md`.
 
 ### Usage Example
 

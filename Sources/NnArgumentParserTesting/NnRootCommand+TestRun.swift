@@ -44,6 +44,8 @@ extension NnRootCommand {
     /// - Note: Observers registered with ``NnCompletion/register(observer:)`` are told the run's
     ///   outcome, including a parse failure, before this returns or rethrows. What they write
     ///   through ``NnOutput/write(_:)`` is in the returned output only when the run succeeds.
+    ///   To keep the output of a failing run, use
+    ///   ``testRunCapturingOutcome(contextFactory:args:interactionMode:)``.
     @discardableResult
     public static func testRun(
         contextFactory: Factory?,
@@ -83,22 +85,70 @@ extension NnRootCommand {
 
         return .init(output: run.output, interruptCleanups: NnInterrupt.cleanups(in: run.box))
     }
+
+    /// Runs the command like ``testRun(contextFactory:args:interactionMode:)``, but returns how the
+    /// run ended instead of throwing, along with everything it wrote.
+    ///
+    /// Use it to assert on both a command's report and its exit code, such as a workflow command
+    /// whose formatter conforms to ``NnExitCodeResultsFormatter``. Unlike `testRun`, the output
+    /// written through ``NnOutput/write(_:)`` is returned even when the run, or parsing, fails.
+    /// Completion observers are notified as under `testRun`.
+    ///
+    /// ## Example
+    ///
+    /// ```swift
+    /// let result = await LintCommand.testRunCapturingOutcome(
+    ///     contextFactory: factory,
+    ///     args: ["lint-all"],
+    ///     interactionMode: .nonInteractive(assumeYes: false)
+    /// )
+    ///
+    /// #expect(result.output.contains("2 issues"))
+    /// #expect(result.outcome == .failed(message: "", exitCode: 1))
+    /// ```
+    ///
+    /// - Returns: The captured output and the run's ``NnRunOutcome``.
+    public static func testRunCapturingOutcome(
+        contextFactory: Factory?,
+        args: [String]?,
+        interactionMode: InteractionMode?
+    ) async -> NnTestRunOutcome {
+        let run = await runCapturingResult(contextFactory: contextFactory, args: args, interactionMode: interactionMode)
+
+        return .init(output: run.output, outcome: runOutcome(for: run.result))
+    }
 }
 
 // MARK: - Private Methods
 private extension NnRootCommand {
-    /// Parses and runs the command in its own scope, returning its output and the scope's state.
+    /// Parses and runs the command in its own scope, returning its output and the scope's state,
+    /// or rethrowing the run's error after observers are notified.
     static func runInFreshScope(
         contextFactory: Factory?,
         args: [String]?,
         interactionMode: InteractionMode?
     ) async throws -> (output: String, box: NnStateBox) {
-        return try await NnStateScope.withFreshBox {
+        let run = await runCapturingResult(contextFactory: contextFactory, args: args, interactionMode: interactionMode)
+        try run.result.get()
+
+        return (run.output, run.box)
+    }
+
+    /// Parses and runs the command in its own scope, notifying observers, and returns its output,
+    /// the scope's state, and how the run ended. Output is captured whether the run succeeds or fails.
+    static func runCapturingResult(
+        contextFactory: Factory?,
+        args: [String]?,
+        interactionMode: InteractionMode?
+    ) async -> (output: String, box: NnStateBox, result: Result<Void, any Error>) {
+        return await NnStateScope.withFreshBox {
             let buffer = NnOutputBuffer()
             let box = NnStateScope.requiredBox(for: "testRun")
             box[NnOutputBuffer.storageKey] = buffer
 
             if let contextFactory { self.contextFactory = contextFactory }
+
+            let result: Result<Void, any Error>
 
             do {
                 var command = try await asyncParseAsRoot(args)
@@ -112,14 +162,15 @@ private extension NnRootCommand {
                 } else {
                     try command.run()
                 }
+
+                result = .success(())
             } catch {
-                NnCompletion.notify(runOutcome(for: .failure(error)), in: box)
-                throw error
+                result = .failure(error)
             }
 
-            NnCompletion.notify(runOutcome(for: .success(())), in: box)
+            NnCompletion.notify(runOutcome(for: result), in: box)
 
-            return (buffer.contents.trimmingCharacters(in: .whitespacesAndNewlines), box)
+            return (buffer.contents.trimmingCharacters(in: .whitespacesAndNewlines), box, result)
         }
     }
 }
