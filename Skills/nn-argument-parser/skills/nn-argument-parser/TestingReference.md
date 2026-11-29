@@ -34,7 +34,7 @@ extension NnRootCommand {
 - Each run owns its factory, mode, and output buffer; parallel runs do not share captured output or require process-wide stdout redirection.
 - The scope is discarded on return or throw. There is no mode to reset afterward.
 - Installs no signal handlers. `NnInterrupt` cleanups registered during the run are discarded without being executed. To test them, use `testRunCapturingCleanups`.
-- Notifies `NnCompletion` observers with the run's outcome, including a parse failure, before returning or rethrowing. An observer's `NnOutput.write` output is in the returned string only when the run succeeds; on failure the error is rethrown and the captured output is discarded.
+- Notifies `NnCompletion` observers with the run's outcome, including a parse failure, before returning or rethrowing. An observer's `NnOutput.write` output is in the returned string only when the run succeeds; on failure the error is rethrown and the captured output is discarded. To keep it, use `testRunCapturingOutcome`.
 
 ## Method: testRunCapturingCleanups(contextFactory:args:interactionMode:)
 
@@ -77,6 +77,43 @@ func `Interrupting a watch restores the terminal`() async throws {
 }
 ```
 
+## Method: testRunCapturingOutcome(contextFactory:args:interactionMode:)
+
+Runs a root command exactly like `testRun`, but returns how the run ended instead of throwing, along with everything it wrote. Requires NnArgumentParser 3.1.0 or later.
+
+```swift
+extension NnRootCommand {
+    public static func testRunCapturingOutcome(contextFactory: Factory?, args: [String]?, interactionMode: InteractionMode?) async -> NnTestRunOutcome
+}
+
+public struct NnTestRunOutcome: Sendable, Equatable {
+    public let output: String
+    public let outcome: NnRunOutcome
+}
+```
+
+### Returns / Behavior
+
+- Takes the same three required arguments as `testRun`, with the same meaning. Call with `await`; it does not throw.
+- `output` is trimmed `NnOutput.write` output, **including what was written before a failure**.
+- `outcome` is exactly what completion observers were told: `.succeeded`, or `.failed(message:exitCode:)` for a run or parse failure.
+- Notifies `NnCompletion` observers exactly as `testRun` does.
+- The thrown error itself is not returned. To assert on its type, use `testRun` with `#expect(throws:)`.
+
+Use it for commands whose report and exit code both matter, such as an `NnWorkflowCommand` whose formatter conforms to `NnExitCodeResultsFormatter`.
+
+### Usage Example
+
+```swift
+@Test
+func `lint-all reports issues and exits 1`() async {
+    let result = await MyTool.testRunCapturingOutcome(contextFactory: MockFactory(issues: 2), args: ["lint-all"], interactionMode: .nonInteractive(assumeYes: false))
+
+    #expect(result.output == "2 issues found.")
+    #expect(result.outcome == .failed(message: "", exitCode: 1))
+}
+```
+
 ## Testing completion observers
 
 There is no separate helper: have the command register an observer inside its run's scope that records into your injected test double, run the command with `testRun`, then assert on what it recorded. Registering before `testRun` is outside that fresh scope and does not attach an observer to the run. Requires NnArgumentParser 1.2.0 or later.
@@ -98,7 +135,7 @@ func `A failed release tells the run log it failed`() async throws {
 
 A validation failure is thrown wrapped in ArgumentParser's own error type, so expect `(any Error).self` rather than `ValidationError.self`. To observe it, register in `validate()` before throwing; an observer registered only in `run()` cannot see a parse or validation failure.
 
-The helpers rethrow even when the observer receives `.succeeded` for a thrown `CleanExit` or `ExitCode.success`. Assert on the thrown error separately; a successful outcome classification does not make captured output or cleanups available for a throwing run.
+The helpers rethrow even when the observer receives `.succeeded` for a thrown `CleanExit` or `ExitCode.success`. Assert on the thrown error separately; a successful outcome classification does not make captured output or cleanups available for a throwing run. To keep the output of a throwing run, use `testRunCapturingOutcome`.
 
 ## Workflow stage mocks
 
@@ -177,7 +214,7 @@ To stop a run at a given stage, pass `throwError: true` and assert with `await #
 
 Results formatter protocols require NnArgumentParser 2.1.0 or later. The formatter-based `NnWorkflowCommand` requires 3.0.0 or later; in 2.1.0 it is named `NnFormattedWorkflowCommand`.
 
-An `NnResultsFormatter` is a pure function of the results and whatever the command passed to its initializer, so test it directly, like an interpreter: build the formatter, call `message(for:)`, and assert on the string or on `nil`. To test that an `NnWorkflowCommand` writes the message, run the command through `testRun` and assert on the captured output.
+An `NnResultsFormatter` is a pure function of the results and whatever the command passed to its initializer, so test it directly, like an interpreter: build the formatter, call `message(for:)`, and assert on the string or on `nil`. To test that an `NnWorkflowCommand` writes the message, run the command through `testRun` and assert on the captured output. For an `NnExitCodeResultsFormatter`, test `exitCode(for:)` directly the same way, and use `testRunCapturingOutcome` to check the command's report and exit code together.
 
 ## Asserting on requirements
 
@@ -304,6 +341,7 @@ Have your factory's test double vend those mocks, then inject the factory via `t
 - **Pass `.nonInteractive(assumeYes: false)` explicitly** unless the test is *about* interactivity. This keeps prompt-aware dependencies from waiting for input.
 - **Pass `interactionMode: nil` to exercise the flags** — otherwise the explicit mode overrides whatever `--non-interactive` / `--yes` you put in `args`.
 - **Test interrupt cleanups with `testRunCapturingCleanups`** — call the returned cleanups yourself, then assert on your fakes. `testRun` discards them.
+- **Test report-plus-exit-code with `testRunCapturingOutcome`** — it keeps output written before a failure and returns the `NnRunOutcome` instead of throwing.
 - **Use `withIsolatedState` for direct state tests** — registration requires a scope, and the scope discards state automatically. `InteractionMode.reset()` no longer exists.
 - **Test workflow interpreters directly.** They're pure, so give them inputs and assert on outputs, without mocks.
 - **Test a workflow's wiring with the stage mocks.** Use real interpreters between a `MockInspector` and a `MockPerformer`, then assert on `capturedBriefs`.

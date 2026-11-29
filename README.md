@@ -33,6 +33,7 @@ answer. See [Non-Interactive Callers](#supporting-non-interactive-callers).
 - **Case-insensitive enums** — `CaseInsensitiveArgument` accepts any letter casing for enum arguments
 - **Key-value options** — `KeyValueArgument` parses repeatable `<key>=<value>` options
 - **Composable command workflows** — `NnWorkflow` runs typed stages in order, with async inspection and a performer for execution; `NnWorkflowCommand` runs the workflow and writes its results through a formatter, and `NnCustomResultsWorkflowCommand` is for commands that handle their results themselves
+- **Formatter-chosen exit codes** — an `NnExitCodeResultsFormatter` sets the exit code from the results, such as 1 when a lint finds issues, and the report is still written
 - **Inspection progress** — `NnTrackedInspector` wraps an inspector with a caller-provided async closure for reporting progress
 - **ArgumentParser re-export** — one import gets you both
 
@@ -279,6 +280,17 @@ Completion observers registered with `NnCompletion.register(observer:)` receive 
 `NnRunOutcome` before `testRun` returns or rethrows: `.succeeded` or `.failed(message:exitCode:)`.
 Observer writes through `NnOutput` are included in the returned output when the run succeeds.
 `testRunCapturingCleanups` also notifies completion observers.
+
+To assert on a command's report and its exit code together, use `testRunCapturingOutcome`. It takes
+the same arguments, doesn't throw, and returns an `NnTestRunOutcome` whose `output` keeps what was
+written before a failure and whose `outcome` is the `NnRunOutcome` observers saw:
+
+```swift
+let result = await MyTool.testRunCapturingOutcome(contextFactory: factory, args: ["lint-all"], interactionMode: .nonInteractive(assumeYes: false))
+
+#expect(result.output == "2 issues found.")
+#expect(result.outcome == .failed(message: "", exitCode: 1))
+```
 
 ### Choose the test interaction mode
 

@@ -29,6 +29,37 @@ struct NnWorkflowCommandTests {
 
         #expect(output == "Plain: released")
     }
+
+    @Test
+    func `An exit-code formatter that chooses success writes its report and succeeds`() async {
+        let result = await ExitCodeFormattedCommand.testRunCapturingOutcome(contextFactory: "clean", args: [], interactionMode: .nonInteractive(assumeYes: false))
+
+        #expect(result.output == "Report: clean")
+        #expect(result.outcome == .succeeded)
+    }
+
+    @Test
+    func `An exit-code formatter that chooses failure keeps its report and fails with that code`() async {
+        let result = await ExitCodeFormattedCommand.testRunCapturingOutcome(contextFactory: "issues", args: [], interactionMode: .nonInteractive(assumeYes: false))
+
+        #expect(result.output == "Report: issues")
+        #expect(result.outcome == .failed(message: "", exitCode: 1))
+    }
+
+    @Test
+    func `An exit-code formatter's failing code throws as ArgumentParser's ExitCode`() async {
+        await #expect(throws: ExitCode(1)) {
+            try await ExitCodeFormattedCommand.testRun(contextFactory: "issues", args: [], interactionMode: .nonInteractive(assumeYes: false))
+        }
+    }
+
+    @Test
+    func `An exit-code formatter's failing code still throws when there is no message`() async {
+        let result = await ExitCodeFormattedCommand.testRunCapturingOutcome(contextFactory: "", args: ["--silent-failure"], interactionMode: .nonInteractive(assumeYes: false))
+
+        #expect(result.output.isEmpty)
+        #expect(result.outcome == .failed(message: "", exitCode: 1))
+    }
 }
 
 
@@ -86,6 +117,42 @@ private struct StatelessFormattedCommand: NnRootCommand, NnWorkflowCommand {
 private struct PlainFormatter: NnStatelessResultsFormatter {
     func message(for results: String) -> String? {
         return "Plain: \(results)"
+    }
+}
+
+private struct ExitCodeFormattedCommand: NnRootCommand, NnWorkflowCommand {
+    static var defaultFactory: String { "" }
+
+    @Flag var silentFailure = false
+
+    var resultsFormatter: ReportFormatter {
+        return .init(silentFailure: silentFailure)
+    }
+
+    func makeWorkflow() throws -> MessageWorkflow {
+        return .init(
+            inspector: .init(value: Self.contextFactory),
+            inspectionInterpreter: .init(),
+            collector: .init(),
+            collectionInterpreter: .init(),
+            performer: .init()
+        )
+    }
+}
+
+private struct ReportFormatter: NnExitCodeResultsFormatter {
+    let silentFailure: Bool
+
+    func message(for results: String) -> String? {
+        guard !results.isEmpty else {
+            return nil
+        }
+
+        return "Report: \(results)"
+    }
+
+    func exitCode(for results: String) -> ExitCode {
+        return results == "issues" || silentFailure ? .failure : .success
     }
 }
 

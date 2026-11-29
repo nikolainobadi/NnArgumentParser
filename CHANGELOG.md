@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `NnExitCodeResultsFormatter`, a results formatter that also chooses the command's exit code
+  through `exitCode(for:)`. An `NnWorkflowCommand` whose formatter conforms writes the report as
+  usual, then throws the chosen `ExitCode` when it isn't `.success`. ArgumentParser prints no `Error:`
+  line for it, and completion observers are told `.failed(message: "", exitCode:)`. Formatters that
+  don't conform are unchanged.
+- `testRunCapturingOutcome(contextFactory:args:interactionMode:)` in `NnArgumentParserTesting`. It
+  runs a command like `testRun` but doesn't throw, and returns an `NnTestRunOutcome` with the
+  captured `output`, kept even when the run fails, and the run's `NnRunOutcome`.
+
 ## [3.0.1] - 2026-11-27
 
 ### Changed
